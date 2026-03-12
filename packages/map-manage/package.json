@@ -1,0 +1,14 @@
+{
+  "name": "cloudmapmanage",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": " vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@vjmap-vue3/core": "^0.1.0",
+    "vue-i18n": "^11.2.8"
+  }
+}

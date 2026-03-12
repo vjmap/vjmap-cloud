@@ -1,0 +1,17 @@
+{
+  "name": "vjmap-vue3",
+  "version": "1.0.0",
+  "description": "vjmap-vue3",
+  "author": "vjmap",
+  "license": "GPL",
+  "private": true,
+  "scripts": {
+    "dev": "cd packages/map-manage & vite",
+    "build": "cd packages/map-manage & vite build",
+    "preview": "cd packages/map-manage & vite preview",
+    "update_vjmap": "cd packages/core & yarn add vjmap"
+  },
+  "workspaces": [
+    "packages/*"
+  ]
+}

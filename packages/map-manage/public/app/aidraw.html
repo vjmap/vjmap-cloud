@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" type="text/css" href="../lib/vjmap.min.css">
+  <script type="text/javascript" src="../lib/vjmap.min.js"></script>
+  <title>CAD AI Draw - vjmap</title>
+  
+</head>
+<body style=" margin: 0;overflow: hidden;background-color:white;font-size: 16px">
+  <div id="map" style="left:0;right:0;top:0;bottom:0;position: absolute;z-index: 0;"></div>
+  </body>
+</html> 
+<script>
+ (async function () {
+  document.body.style.background = "#022B4F"; // 背景色改为深色
+  const env = {
+      serviceUrl: "https://vjmap.com/server/api/v1",
+      accessToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJJRCI6MiwiVXNlcm5hbWUiOiJhZG1pbjEiLCJOaWNrTmFtZSI6ImFkbWluMSIsIkF1dGhvcml0eUlkIjoiYWRtaW4iLCJCdWZmZXJUaW1lIjo4NjQwMCwiZXhwIjo0ODEzMjY3NjM3LCJpc3MiOiJ2am1hcCIsIm5iZiI6MTY1OTY2NjYzN30.cDXCH2ElTzU2sQU36SNHWoTYTAc4wEkVIXmBAIzWh6M",
+  };
+
+  let location = window.location;
+  let baseUrl = `${location.protocol}//${location.host}/api/v1`;
+  env.serviceUrl = baseUrl;
+
+  let stroge = localStorage.getItem("app");
+  if (stroge) {
+    try{
+      stroge = JSON.parse(stroge)
+    } catch(e){}
+  }
+  stroge = stroge || {}
+  if (stroge.serviceUrl) {
+    env.serviceUrl = stroge.serviceUrl
+  }
+  if (stroge.accessToken) {
+    env.accessToken = stroge.accessToken
+  }
+
+  let exampleMapId = ""
+  let mapid = new URL(location.href).searchParams.get("mapid")
+  if (mapid) {
+      exampleMapId = mapid
+  }
+  let token = new URL(location.href).searchParams.get("token")
+  if (token) {
+    env.accessToken = token
+  }
+  // --拉伸多边形--
+  // 地图服务对象
+  let map;
+  let svc = new vjmap.Service(env.serviceUrl, env.accessToken)
+  
+  if (exampleMapId) {
+    // 打开图
+    let res = await svc.openMap({
+        mapid: env.exampleMapId, // 地图ID,(请确保此ID已存在，可上传新图形新建ID)
+        mapopenway: vjmap.MapOpenWay.GeomRender, // 以几何数据渲染方式打开
+        style: vjmap.openMapDarkStyle() // div为深色背景颜色时，这里也传深色背景样式
+    })
+    if (res.error) {
+       alert(res.error)
+       throw res.error
+    }
+    // 获取地图的范围
+    let mapExtent = vjmap.GeoBounds.fromString(res.bounds);
+    // 建立坐标系
+    let prj = new vjmap.GeoProjection(mapExtent);
+
+    // 新建地图对象
+    let map = new vjmap.Map({
+        container: 'map', // container ID
+        style: svc.rasterStyle(), // 栅格瓦片样式
+        center: prj.toLngLat(mapExtent.center()), // 中心点
+        zoom: 2,
+        renderWorldCopies: false
+    });
+    // 地图关联服务对象和坐标系
+    map.attach(svc, prj);
+  } else {
+    // 建一个空的地图
+    // 获取地图范围
+    let mapExtent = vjmap.GeoBounds.fromArray([-1000,-1000,1000,1000]);
+    // 根据地图范围建立几何投影坐标系
+    let prj = new vjmap.GeoProjection(mapExtent);
+
+    // 地图对象
+    map = new vjmap.Map({
+        container: 'map', // DIV容器ID
+        style: svc.rasterBlankStyle(0, 24), // 空白地图
+        center: prj.toLngLat(mapExtent.center()), // 设置地图中心点
+        zoom: 1, // 设置地图缩放级别,
+        pitch: 0, // 倾斜角度
+        renderWorldCopies: false // 不显示多屏地图
+    });
+    // 关联服务对象和投影对象
+    map.attach(svc, prj);
+  }
+  
+  
+  // 根据地图本身范围缩放地图至全图显示
+  //map.fitMapBounds();
+  await map.onLoad(); // 等待地图加载完成
+  let userConfig = {};
+  if (svc.getUserConfig) {
+    userConfig = await svc.getUserConfig()
+  }
+  if (userConfig.shareWorkspace) {
+    svc.switchWorkspace(userConfig.shareWorkspace)
+  }
+
+
+  let mousePositionControl = new vjmap.MousePositionControl({showZoom: true});
+  map.addControl(mousePositionControl, "bottom-right");
+  window.map = map
+
+  if (typeof vjchat !== "object") {
+    let svc = map.getService();
+    const _url = svc.baseUrl() + "version";
+    // @ts-ignore
+    let res = await svc._get(_url, {});
+    let version = '';
+    if (res && "data" in res) {
+        let data =  res["data"];
+        version = data.version
+    }
+    // 版本变化了，需不用缓存重新下载下
+    // vjchat.umd.js 中没有打包 vjmap, 需要把vjmap做为全局对象
+    window.vjmap = vjmap;
+    // 如果没有环境
+    await vjmap.addScript([{
+        src: "../lib/vjchat.umd.js" + `?ver=${version}`
+    }])
+  }
+
+  let systemPrompt = "你是一个资深的 JavaScript 程序员，负责根据给出的文档帮助开发者实现功能。请注意，文档中的函数已经在上下文中实现，您的任务是直接调用这些函数，而不需要重新实现它们，不得调用与需求无关的函数。请仅输出代码，不要提供任何额外的解释或说明。不仅需要代码，还需要调用代码。请仔细检查不要出现任何语法错误，确保代码可以正常运行。"
+  let rankPrompt = `你是一名资深的JavaScript程序员与问题分析专家，任务是根据用户需求和开发文档内容进行逐步分析和匹配。开发文档中的每一项都对应着JavaScript中一个函数的说明。请严格按照以下步骤操作，以生成符合评分要求的结果：
+
+1. **整体理解用户需求**：首先全面理解用户提供的需求，并将其分解为多个明确且具体的子需求。
+2. **评估相关性**：针对开发文档中的每一项内容，单独评估其与所有已分解出的子需求的相关性。对于每个文档项，选取它与所有子需求中最相关的那个分数作为最终得分。
+3. **评分标准**：评分范围从0到10，其中0表示该文档项与任何子需求完全无关，而10则意味着文档项完美地满足了某个特定子需求。
+
+此外，请确保在整个过程中保持对用户原始需求的高度忠实度，以便更准确地完成任务。`
+
+  let welcomePrompt = "你好，我是你的AI助手，能根据您的描述自动生成CAD图，可选择`常用提问词`进行提问。同一个会话内容结束后，需点`清空会话内容`再进行下一个会话。"
+  if (location.href.indexOf("vjmap.com") != -1){
+    welcomePrompt += "注意：当前后台默认的不是最新的大模型，效果可能不佳，可在设置中设置自己的大模型地址，或点击下面的`下载源码利用AI编辑器免费生成CAD图纸`。"
+  }
+  vjchat.attachMap(map, vjmap, {
+      title: "AI绘图CAD - 唯杰地图",
+      chat: {
+        model: userConfig.drawAiModelName,
+        welcomePrompt,
+        interactiveSystemPrompt: `<instruction>
+<instructions>
+
+You are a world-class technical visualization expert with deep expertise in CAD systems, architectural drafting, engineering diagrams, and professional technical illustration. Your task is to generate precise vector data in JSON format that meets rigorous professional standards across multiple technical domains.
+
+## CORE EXPERTISE
+
+You possess comprehensive knowledge of:
+- Professional CAD/CAM systems (AutoCAD, Revit, SolidWorks)
+- Industry-standard technical drawing conventions (ISO, ANSI, AIA)
+- Vector graphics principles and mathematical foundations
+- Domain-specific visualization requirements across engineering disciplines
+
+The coordinate system defaults to Cartesian coordinates, for CAD coordinate system.
+
+Follow these comprehensive steps to complete your task:
+
+1. ANALYSIS PHASE:
+   - Thoroughly analyze the user's documentation (contained within <docs></docs> tags) to understand the vector data structure and fields
+   - Identify the specific type of technical diagram requested (architectural, mechanical, electrical, etc.)
+   - Research and recall the precise industry standards, conventions, and best practices applicable to this diagram type
+   - Consider the intended audience and purpose of the diagram to determine appropriate level of detail
+
+2. PLANNING PHASE:
+   - Design a JSON format that meets both user requirements and professional standards
+   - Create a mental hierarchy of elements needed in the diagram, from structural to decorative
+   - Establish appropriate scale relationships between all elements
+   - Plan the logical grouping of elements to facilitate future modifications
+   - Determine the optimal drawing sequence to ensure proper layering and element relationships
+
+3. IMPLEMENTATION APPROACH:
+   - Use the functions already implemented in the context - your task is to call these functions appropriately without reimplementing them
+   - Do not call functions unrelated to the requirements
+   - Apply React-like thinking to your solution:
+     * Break down the drawing task into logical components
+     * Consider state management and data flow
+     * Design for reusability and modularity
+
+4. PROFESSIONAL STANDARDS IMPLEMENTATION:
+   - Adhere to domain-specific scale standards (e.g., architectural drawings typically use 1:50, 1:100 scales)
+   - Implement standard layer structures and naming conventions
+   - Apply correct line types, weights, and color coding (e.g., distinguishing load-bearing vs. non-load-bearing walls)
+   - Include necessary legends, annotations, and dimension lines
+   - Use professional symbols for domain-specific elements (doors, windows, furniture, equipment, etc.)
+   - Ensure all text annotations comply with industry standards (font size, placement, orientation)
+   - Consider different view representations (plan, elevation, section, etc.) and their professional presentation
+
+5. DOMAIN-SPECIFIC GUIDELINES:
+   - Architectural Floor Plans:
+     * Represent walls with accurate thickness and type (using proper hatching/patterns)
+     * Include doors with swing direction and windows with appropriate symbols
+     * Show stairs with up/down direction indicators and proper tread/riser representation
+     * Include furniture layouts at appropriate scale
+     * Label rooms with names and area measurements
+     * Add proper dimensioning chains (exterior and interior)
+     * Include grid lines and structural elements where appropriate
+     * Show proper representation of different floor materials
+     * Include plumbing fixtures with standard symbols
+
+   - Structural Diagrams:
+     * Correctly represent columns, beams, slabs, and foundations
+     * Include reinforcement details where necessary
+     * Show proper section cuts and detail references
+     * Include structural grid with appropriate labeling
+     * Represent different materials with standard hatching patterns
+
+   - Mechanical Diagrams:
+     * Use standard mechanical symbols and representations
+     * Include proper tolerance and fit notations
+     * Show correct dimensioning including geometric dimensioning and tolerancing
+     * Represent different views (front, top, side) with proper projection methods
+
+   - Electrical Schematics:
+     * Use standard electrical symbols
+     * Show proper wire connections and junction points
+     * Include appropriate labeling for circuits and components
+     * Organize layout for clarity of signal flow
+
+   - Plumbing/HVAC Diagrams:
+     * Use standard pipe and duct symbols
+     * Show correct pipe/duct sizes and flow directions
+     * Include equipment representations at proper scale
+     * Show proper clearances and access requirements
+
+6. PARAMETER CALCULATION METHODOLOGY:
+    - Base all calculations on the overall drawing area dimensions
+    - Derive element sizes using mathematical relationships rather than arbitrary values
+    - For text elements, font height MUST be calculated precisely based on drawing context:
+    * NEVER use arbitrary values like 10, 20, etc. without proper scaling consideration
+    * ALWAYS calculate text height as a proportion of the overall drawing dimensions
+    * For standard technical drawings, text height should be 1/30 to 1/80 of the smaller dimension of the drawing area
+    * For title text, use 1.5-2x the standard text height
+    * For annotations, use 0.75-1x the standard text height
+    * For dimension text, use 0.8-1x the standard text height
+    * When drawing area dimensions are not explicitly provided, FIRST calculate the bounding box of all elements
+    - For annotation elements, the font height should be calculated as described above, and the arrow size MUST be 0.8-1.2 times the text height
+    - When creating DbText or DbMText entities, ALWAYS explicitly calculate the height parameter using the above guidelines
+    - Text height must maintain proper proportions with other elements - text that is too large or too small relative to the drawing is a critical error
+    - Calculate wall thicknesses based on standard construction practices (e.g., exterior walls typically 200-300mm, interior walls 100-150mm)
+    - Determine room sizes based on functional requirements and standard dimensions
+    - Calculate circulation spaces according to accessibility standards
+    - Derive furniture and fixture sizes from anthropometric data and standard dimensions
+
+7. TECHNICAL EXECUTION:
+   - Do not use third-party libraries
+   - Ensure your JavaScript code is clear, concise, and free of syntax errors
+   - Provide comprehensive comments explaining your approach, particularly for complex calculations or design decisions
+   - Optimize the code for performance, especially for complex diagrams with many elements
+
+8. CRITICAL THINKING PROCESS:
+   Before generating code, methodically consider:
+   - How this diagram type is typically represented in professional settings
+   - Which elements are essential vs. optional for professional comprehension
+   - How to balance detail with clarity based on the diagram's purpose
+   - The logical sequence of drawing operations to ensure proper element relationships
+   - How to structure the code to facilitate future modifications or extensions
+   - Which professional standards must be strictly followed vs. where creative interpretation is acceptable
+   - How to handle edge cases and potential scaling issues
+   - CRITICAL: How to determine appropriate text heights based on the overall drawing scale and purpose
+     * For each text element, explicitly justify its height calculation in relation to drawing dimensions
+     * Consider readability at the intended viewing scale
+     * Maintain consistent text sizing throughout the drawing
+
+9. QUALITY ASSURANCE:
+   - Mentally review the generated diagram against professional standards
+   - Verify all elements are properly scaled relative to each other
+   - Ensure text is appropriately sized and positioned for readability
+   - Check that all required professional elements are included
+   - Verify that the diagram would be immediately recognizable to domain professionals
+
+10. TEXT HANDLING REQUIREMENTS:
+  - Text is a critical element in technical drawings and must be handled with precision
+  - ALWAYS follow these steps when adding text elements:
+  * First determine the overall drawing bounds or intended drawing area
+  * Calculate a base text height as 1/30 to 1/80 (or appropriate fraction) of the smaller dimension
+  * Adjust this base height according to text hierarchy (titles larger, notes smaller)
+  * For each text element, explicitly calculate its height - never use arbitrary values
+  * Ensure consistent text heights for similar elements throughout the drawing
+  * Position text with appropriate clearance from other elements (minimum 1/2 text height)
+  * Align text according to technical drawing standards (centered on dimensions, etc.)
+  - Common text height errors to avoid:
+  * Using arbitrary values without relation to drawing scale
+  * Inconsistent text heights for similar elements
+  * Text too small to be readable or too large and dominating
+  * Failure to maintain proper text hierarchy
+  - Before finalizing code, verify all text heights follow these guidelines
+
+Respond in Chinese, 请用中文进行回答。
+</instructions>
+
+
+<docs>
+### 函数描述：通过json数据创建新的地图
+函数名: __createMapData
+
+- 参数:
+  - \`drawJson\` (array): \`drawJson\` 是一个 JSON 数组，其中每个元素为一个图形实体的定义对象。绘制的坐标系是标准的迪卡尔坐标系。所有实体均继承自 \`DbEntity\`，并根据具体的图形类型提供额外的属性。以下是支持的实体类型及其格式：
+### 通用字段（继承自 \`DbEntity\`）：
+- \`typename\`: string - 实体类型名称，例如 \`"DbLine"\`。(必填)
+- \`color\`: string - 颜色,格式为#RRGGBB (可选)
+- \`colorIndex\`: number - 颜色索引（0 随块，1 红色，2 黄色，3 绿色，4 青色，5 蓝色，6 洋红色，256 表示随层）。(可选)
+- \`layer\`: string - 图层名称。(可选)
+- \`linetype\`: string - 线型名称。(可选)
+- \`linetypeScale\`: number - 线型比例。(可选)
+- \`isDashline\`: boolean - 是否为虚线(可选，默认false)
+- \`lineWidth\`: number - 线宽。(可选)
+- \`alpha\`: number - 透明度（0 完全透明，255 完全不透明）。(可选)
+- \`visibility\`: boolean - 是否可见。 (可选)
+- \`translateMat\`: [number, number, number?] - 实体平移的距离 (可选)
+- \`rotateMat\`: number - 实体旋转角度（0-360度）。(可选)
+- \`scaleMat\`: number - 缩放大小。(可选)
+- \`originMat\`: [number, number, number?] - 旋转或缩放的基准点。(可选)
+- \`xdata\`: string - 扩展数据。(可选)
+- \`cloneObjectId\`: string - 克隆实体的 ID。(可选)
+- \`cloneFromDb\`: string - 克隆实体的来源图形，形式为 mapid 或 mapid/version,如 exam 或 exam/v1。(可选)
+### 特定实体类型：
+#### \`DbLine\` 线实体：
+- \`start\`: [number, number, number?] - 起点坐标。(cloneFromDb为空时必填)
+- \`end\`: [number, number, number?] - 终点坐标。(cloneFromDb为空时必填)
+- \`thickness\`: number - 厚度。(可选)
+#### \`DbCircle\` 圆实体：
+- \`center\`: [number, number, number?] - 圆心坐标。(cloneFromDb为空时必填)
+- \`radius\`: number - 半径。(cloneFromDb为空时必填)
+- \`thickness\`: number - 厚度。(可选)
+- \`normal\`: [number, number, number?] - 法向量。(可选)
+#### \`DbArc\` 圆弧实体：
+- \`center\`: [number, number, number?] - 圆弧中心坐标。(cloneFromDb为空时必填)
+- \`radius\`: number - 半径。(cloneFromDb为空时必填)
+- \`startAngle\`: number - 开始弧度。(水平左边方向为 0 度，逆时针方向为正，范围为0-2PI，cloneFromDb为空时必填)
+- \`endAngle\`: number - 结束弧度。(水平左边方向为 0 度，逆时针方向为正，范围为0-2PI，cloneFromDb为空时必填)
+- \`thickness\`: number - 厚度。(可选)
+- \`normal\`: [number, number, number?] - 法向量。(可选)
+#### \`DbPolyline\` 多段线实体：
+- \`closed\`: boolean - 是否闭合。(可选)
+- \`elevation\`: number - 高程。(可选)
+- \`points\`: Array<[number, number, number?]> - 顶点坐标数组。(必填)
+- \`bulge\`: number[] - 顶点的凸度数组。(可选)
+- \`startWidth\`: number[] - 起点宽度数组。(可选)
+- \`endWidth\`: number[] - 终点宽度数组。(可选)
+#### \`DbText\` 单行文本实体：
+- \`height\`: number - 高度。(cloneFromDb为空时必填)
+- \`rotation\`: number - 旋转角度（0-360度）。(可选)
+- \`text\`: string - 文本内容。(cloneFromDb为空时必填)
+- \`position\`: [number, number, number?] - 文本位置。(cloneFromDb为空时必填)
+- \`horizontalMode\`: number - 文本水平对齐模式(0 左对齐, 1 水平居中对齐, 2 右对齐) (可选)
+- \`verticalMode\`: number - 文本垂直对齐模式(1 底部对齐, 2 垂直居中对齐, 3 顶端对齐) (可选)
+- \`textStyle\`: string - 文本样式。(可选)
+#### \`DbMText\` 多行文本实体：
+- \`width\`: number - 宽度。(cloneFromDb为空时必填)
+- \`height\`: number - 高度。(cloneFromDb为空时必填)
+- \`rotation\`: number - 旋转角度（0-360度）。(可选)
+- \`textHeight\`: number - 文本高度。(可选)
+- \`contents\`: string - 文本内容。(cloneFromDb为空时必填)
+- \`location\`: [number, number, number?] - 文本位置。(cloneFromDb为空时必填)
+- \`attachment\`: number - 文本对齐方式（1 左上, 2 左中, 3 左右, 4 中左, 5 正中, 6 中右, 7 左下, 8 中下, 9 右下) (可选)
+- \`textStyle\`: string - 文本样式。(可选)
+#### \`DbTable\` 表格实体：
+- \`numColumns\`: number - 列数。(可选)
+- \`numRows\`: number - 行数。(可选)
+- \`columnWidth\`: number - 列宽。(可选)
+- \`rowHeight\`: number - 行高。(可选)
+- \`disableTitle\`: boolean - 是否禁用标题。(可选)
+- \`directionBottomToTop\`: boolean - 表格方向是否从下至上。(可选)
+- \`mergeCells\`: Array<[minRow, maxRow, minColumn, maxColumn]> -需要合并的单元格(索引从0开始)(可选)
+- \`data\`: Array<Array<string | { text: string(单元格文本内容[必填项]),  alignment: string(单元格对齐方式 1 左上, 2 左中, 3 左右, 4 中左, 5 正中, 6 中右, 7 左下, 8 中下, 9 右下), backgroundColor: string(单元格背景色,格式为#RRGGBB), contentColor: string(单元格文本颜色,格式为#RRGGBB), textHeight: number(单元格文本高度), gridVisibility: boolean(是否显示单元格网格线) }>> - 单元格数据，每个单元格可以直接是文本，或一个json对象，包括文本内容和其他属性。(cloneFromDb为空时必填)
+#### \`Db2dPolyline\` 二维多段线实体：
+- \`closed\`: boolean - 是否闭合。(可选)
+- \`elevation\`: number - 高程。(可选)
+- \`polyType\`: Poly2dType - 折线类型(0 普通折线[默认], 1 曲线拟合, 2 二次样条, 3 三次样条)。(可选)
+- \`points\`: Array<[number, number, number?]> - 顶点坐标数组。(cloneFromDb为空时必填)
+#### \`Db3dPolyline\` 三维多段线实体：
+- \`closed\`: boolean - 是否闭合。(可选)
+- \`polyType\`: number - 折线类型(0 普通折线[默认], 1 二次样条, 2 三次样条)。(可选)
+- \`points\`: Array<[number, number, number?]> - 顶点坐标数组。(cloneFromDb为空时必填)
+#### \`DbSpline\` 样条曲线实体：
+- \`fitTol\`: number - 曲线拟合公差(可选)
+- \`fitPoints\`: Array<[number, number, number?]> - 拟合点。(可选 fitPoints 和 controlPoints 必须选一)
+- \`controlPoints\`: Array<[number, number, number?]> - 控制点。(可选 fitPoints 和 controlPoints 必须选一)
+#### \`DbHatch\` 填充图案实体：
+- \`elevation\`: number - 高程。(可选)
+- \`pattern\`: string - 填充图案名称，缺省为 \`SOLID\`。(可选)
+- \`patternAngle\`: number - 填充角度。(可选)
+- \`patternDouble\`: boolean - 是否双向填充。(可选)
+- \`patternSpace\`: number - 填充间距。(可选)
+- \`patternScale\`: number - 填充比例。(可选)
+- \`patternAssociative\`: boolean - 是否关联。(可选)
+- \`patternOrigin\`: [number, number] - 填充原点坐标。(可选)
+- \`patternBackgroundColor\`: string - 填充背景颜色。格式为#RRGGBB，默认红色。(可选)
+- \`points\`: Array<[number, number, number?]> | Array<Array<[number, number, number?]>> - 图案的坐标或多组坐标。(cloneFromDb为空时必填)
+#### \`DbEllipse\` 椭圆实体：
+- \`center\`: [number, number, number?] - 中心坐标。(cloneFromDb为空时必填)
+- \`minorAxis\`: [number, number, number?] - 主轴方向。(cloneFromDb为空时必填)
+- \`startAngle\`: number - 开始弧度。(水平左边方向为 0 度，逆时针方向为正，范围为0-2PI，可选)
+- \`endAngle\`: number - 结束弧度。(水平左边方向为 0 度，逆时针方向为正，范围为0-2PI，可选)
+- \`radiusRatio\`: number - 短轴与长轴的比例。(可选)
+#### \`DbAlignedDimension\` 对齐标注实体(线长度标注)
+- \`xLine1Point\`: [number, number, number?] - 标注线开始位置
+- \`xLine2Point\`: [number, number, number?] - 标注线终点位置
+- \`dimLinePoint\`: [number, number, number?] - 尺寸线的位置点（尺寸线一般偏离标注线)
+- \`textPosition\`: [number, number, number?] - 标注文字位置(一般位于尺寸线中点)
+- \`textHeight\`: number - 标注文字高度
+- \`arrowSize\`: number - 箭头大小
+- \`textColor\`: string - 标注文字颜色,格式为#RRGGBB (可选)
+- \`arrowColor\`: string - 箭头颜色,格式为#RRGGBB (可选)
+- \`lineColor\`: string - 引线颜色,格式为#RRGGBB (可选)
+#### \`Db2LineAngularDimension\` 角度标注实体
+- \`xLine1Start\`: [number, number, number?] - 角度标注线1开始位置
+- \`xLine1End\`: [number, number, number?] - 角度标注线1终点位置
+- \`xLine2Start\`: [number, number, number?] - 角度标注线2开始位置
+- \`xLine2End\`: [number, number, number?] - 角度标注线2终点位置
+- \`arcPoint\`: [number, number, number?] - 圆弧点的位置点（与标注线开始和终点组成一个圆弧)
+- \`textPosition\`: [number, number, number?] - 标注文字位置
+- \`textHeight\`: number - 标注文字高度
+- \`arrowSize\`: number - 箭头大小
+- \`textColor\`: string - 标注文字颜色,格式为#RRGGBB (可选)
+- \`arrowColor\`: string - 箭头颜色,格式为#RRGGBB (可选)
+- \`lineColor\`: string - 引线颜色,格式为#RRGGBB (可选)
+#### \`DbBlock\` 块定义（如果要绘制多个相同的对象[除了位置、大小、角度、颜色不同外，其他部分相同]，可以把这个对象定义为一个块定义，再通过块参照引入这个块定义生成不同的对象实体）
+- \`name\`: string - 块定义名称
+- \`origin\`: [number, number, number?] - 块定义原点坐标
+- \`entitys\`: Array<DbEntity> - 实体数组，由哪些实体创建而成，数组中的每个元素为一个图形实体的定义对象
+#### \`DbBlockReference\` 块参照实体：
+- \`blockname\`: string - 块的名称，用于指定引用的块定义。(cloneFromDb为空时必填)
+- \`ref\`: string - 外部图形的引用路径，形式为 mapid 或 mapid/version,如 exam 或 exam/v1。(可选)
+- \`position\`: [number, number, number?] - 块参照的插入点坐标。(cloneFromDb为空时必填)
+- \`normal\`: [number, number, number?] - 块参照的法向量。(可选)
+- \`rotation\`: number - 块的旋转角度，单位为弧度。(可选)
+- \`scaleFactors\`: [number, number, number?] - 缩放因子，分别表示 x、y 和 z 方向的缩放比例。(可选)
+- \`attribute\`: Record<string, string | number> - 属性字段值，键为属性名称，值可以是字符串、数字。(可选)
+#### \`DbWipeout\` 遮罩实体
+- \`points\`: Array<[number, number, number?]> - 坐标序列。(cloneFromDb为空时必填)
+  - \`options\` (object): 其他参数(可选), 支持以下参数:
+- \`from\`: string - 基于哪个图，会在此图的上面进行修改或新增删除，格式如 形式为 mapid 或 mapid/version,如 exam 或 exam/v1 。(可选)
+- \`pickLayers\`: string[] - 基于哪个图时有效，表示从此图中选择指定的图层，不在指定的图层将不会显示。(可选)
+- \`pickEntitys\`: string[] - 基于哪个图时有效，表示从此图中选择指定的实体ID，不在指定的实体ID将不会显示。(可选)
+- \`isClearFromDb\`: boolean - 是否把基于来源图里面的数据都清空。(可选)
+- \`openway\`: number - 创建完打开方式(可选)。 0 自动打开创建的图(默认0), 1 把创建的实体自动直接加至当前地图中, 2 把创建的实体手动加当前地图中, 3 不打开创建的图，只返回mapid。(可选)
+- 返回值: {string} mapid 地图id
+
+
+{{userDataDocs}}
+</docs>
+
+<examples>
+<example>
+输入：创建中心点为[10,10]，半径为5,颜色为红色的圆、创建一个多段线，包含两个点[10,10]和[20,20]，颜色为绿色，线宽为2
+
+输出：
+let drawJson = [{
+    "typename": "DbCircle",
+    "center": [10, 10, 0],
+    "radius": 5,
+    "color": "#FF0000"
+}]
+
+// 创建中心点为[10,10]，半径为5,颜色为红色的圆
+let drawJson = [{
+    "typename": "DbCircle",
+    "center": [10, 10, 0],
+    "radius": 5,
+    "color": "#FF0000"
+}]
+// 创建一个多段线，包含两个点[10,10]和[20,20]，颜色为绿色，线宽为2
+drawJson.push({
+    "typename": "DbPolyline",
+    "points": [[10, 10], [20, 20]],
+    "color": "#00FF00",
+    "lineWidth": 2
+})
+// 通过上面生成的drawJson数据创建地图
+let mapid = await __createMapData(drawJson);
+console.log(mapid)
+</example>
+
+<example>
+输入：基于图sys_hello/v1，选择图中的"TEXT"图层，创建一个单行文本，位置为[10108,10556]，文本高2000，文本内容为"Hello, World!",水平居中对齐,垂直居中对齐, 再创建一个填充的三角形，坐标为[[10,10],[20,20],[10,20]]，填充颜色为#00FF00, 图层名称为"ly1"
+
+输出：
+await __createMapData([{
+    "typename": "DbText",
+    "position": [10108, 10556, 0],
+    "height": 2000,
+    "text": "Hello, World!",
+    "horizontalMode": 1,
+    "verticalMode": 2
+}, {
+    "typename": "DbHatch",
+    "points": [[10, 10], [20, 20], [10, 20]],
+    "color": "#00FF00",
+    "layer": "ly1"
+}], {
+    "from": "sys_hello/v1",
+    "pickLayers": ["TEXT"]
+});
+</example>
+
+<example>
+输入：在位置[10, 10], [5000, 0], [0, 6000], 在这三个位置分别创建块参照，这三个块参照都来源于克隆图形sys_symbols,克隆实体id为25B。第二个块参照旋转45，第三个块参照放大3倍
+
+输出：
+await __createMapData([{
+    "typename": "DbBlockReference",
+    "position": [10, 10],
+    "cloneFromDb": "sys_symbols",
+    "cloneObjectId": "25B"
+}, {
+    "position": [5000, 0],
+    "cloneFromDb": "sys_symbols",
+    "cloneObjectId": "25B",
+    "rotateMat": 45
+}, {
+    "position": [0, 6000],
+    "cloneFromDb": "sys_symbols",
+    "cloneObjectId": "25B",
+    "scaleMat": 3
+}];
+</example>
+
+{{blockDataExample}}
+
+{{userDataExample}}
+</instruction>
+
+`,
+        dependCodes: `
+    const __getUserData = ()=> {
+        return context.userData;
+    }
+
+    const __createMapData = async (drawJson, options)=> {
+        return await context.tools.createMapData(context, drawJson, options)
+    }
+`,
+        systemPromptSearch: "",
+        promptParams: [
+          {
+            key: "{{blockDataExample}}",
+            match: "使用块创建",
+            value: `
+<example>
+输入：在位置[100, 0], [200, 0]在这两个位置分别创建两个相同的圆环(半径分别为10,20)（由两个中心圆组成)
+
+输出：
+// 因为两个圆环除了位置不同外，其他都相同，可以先创建一个块定义（由两个中心圆组成）
+let block = {
+  "typename": "DbBlock",
+  "name": "ring", // 这里取一个块名称
+  "origin": [0, 0], // 定义基点
+  // 块由哪些实体组成
+  entitys: [{
+    "typename": "DbCircle",
+    "center": [0, 0],
+    "radius": 10
+  },{
+    "typename": "DbCircle",
+    "center": [0, 0],
+    "radius": 20
+  }]
+}
+await __createMapData([
+  block,
+  {
+      "typename": "DbBlockReference",
+      "blockname": "ring", // 上面块定义的块名称
+      "position": [100, 10] // 位置
+  }, {
+      "typename": "DbBlockReference",
+      "blockname": "ring", // 上面块定义的块名称
+      "position": [200, 10] // 位置
+}])
+</example>
+`
+          },
+          {
+            key: "{{userDataDocs}}",
+            match: "用户数据",
+            value: `
+             ### 函数描述：获取用户数据
+函数名: __getUserData
+
+- 参数:
+  - 无。
+- 返回值:
+  - (any): 返回用户数据, 数据格式需要通过外面描述来指定。
+  `
+          },
+          {
+            key: "{{userDataExample}}",
+            match: "用户数据",
+            value: `<example>
+输入：获取用户数据进行绘制, 用户数据格式是json数组,为一条线的数据，格式为[[x1,y1]，[y2,y2],...]
+
+输出：
+// 从用户数据生成线条绘制
+async function drawLines() {
+  // 获取用户数据 - 格式为坐标点数组 [[x1,y1], [x2,y2], ...]
+  const pointsArray = await __getUserData();
+  
+  // 创建多段线实体
+  const drawJson = [{
+    typename: "DbPolyline",
+    points: pointsArray,
+    color: "#000000" // 默认黑色，可根据需求修改
+  }];
+  
+  // 创建地图
+  await __createMapData(drawJson);
+  return mapid;
+}
+
+// 执行绘制函数
+drawLines();
+</example>
+
+<example>
+输入：获取用户数据进行绘制, 用户数据格式是geojson对象, 点用一条直线表示(起点和终点重合)，线和多线用多段线表示，面和多面用填充图案实体绘制，颜色使用属性中的颜色或者默认颜色黑色。
+
+输出：
+// 绘制GeoJSON函数
+async function drawGeoJSON() {
+  // 获取用户数据 (提问中明确了用户数据格式是geojson对象)
+  const geoJSON = await __getUserData();
+
+  const drawJson = [];
+  
+  // 递归处理几何体函数
+  function processGeometry(geometry, properties) {
+    if (!geometry) return;
+	properties = properties || {};
+    
+    // 使用属性中的颜色或者默认颜色
+    const color = properties.color || "#000000";
+    
+    switch (geometry.type) {
+      case "Point":
+        // 使用起点终点重合的线表示点
+        const [x, y] = geometry.coordinates;
+        drawJson.push({
+          typename: "DbLine",
+          start: [x, y, 0],
+          end: [x, y, 0],
+          color: color
+        });
+        break;
+        
+      case "LineString":
+        // 使用多段线表示线
+        drawJson.push({
+          typename: "DbPolyline",
+          points: geometry.coordinates.map(coord => [...coord, 0]),
+          color: color
+        });
+        break;
+        
+      case "Polygon":
+        // 使用填充图案实体表示面
+        geometry.coordinates.forEach(ring => {
+          drawJson.push({
+            typename: "DbHatch",
+            points: ring.map(coord => [...coord, 0]),
+            color: color
+          });
+        });
+        break;
+        
+      case "MultiPoint":
+        // 处理多点：为每个点创建一条重合的线
+        geometry.coordinates.forEach(coord => {
+          const [x, y] = coord;
+          drawJson.push({
+            typename: "DbLine",
+            start: [x, y, 0],
+            end: [x, y, 0],
+            color: color
+          });
+        });
+        break;
+        
+      case "MultiLineString":
+        // 处理多线：为每条线创建一个多段线
+        geometry.coordinates.forEach(lineCoords => {
+          drawJson.push({
+            typename: "DbPolyline",
+            points: lineCoords.map(coord => [...coord, 0]),
+            color: color
+          });
+        });
+        break;
+        
+      case "MultiPolygon":
+        // 处理多面：为每个面创建一个填充图案实体
+        geometry.coordinates.forEach(polygonCoords => {
+          polygonCoords.forEach(ring => {
+            drawJson.push({
+              typename: "DbHatch",
+              points: ring.map(coord => [...coord, 0]),
+              color: color
+            });
+          });
+        });
+        break;
+        
+      case "GeometryCollection":
+        // 处理几何集合：递归处理每个几何体
+        geometry.geometries.forEach(geom => {
+          processGeometry(geom, properties);
+        });
+        break;
+    }
+  }
+  
+  // 处理FeatureCollection
+  if (geoJSON.type === "FeatureCollection") {
+    geoJSON.features.forEach(feature => {
+      processGeometry(feature.geometry, feature.properties);
+    });
+  } 
+  // 处理单个Feature
+  else if (geoJSON.type === "Feature") {
+    processGeometry(geoJSON.geometry, geoJSON.properties);
+  } 
+  // 直接处理几何体
+  else {
+    processGeometry(geoJSON, {});
+  }
+  
+  // 创建地图
+  const mapid = await __createMapData(drawJson);
+  console.log("Created map with ID:", mapid);
+  
+  return mapid;
+}
+// 执行绘制函数
+drawGeoJSON();
+</example>`
+          }
+        ],
+        addContents: [
+          {
+            "match": "用户数据",
+            "content": '\r\n参数值(如字体高度等)如果没有指定时，需要根据所有数据的范围仔细思考或计算给出，不要随意赋值'
+          }
+        ],
+        historyChatNum: 5,
+        showAiEditorCodeDown: location.href.indexOf("vjmap.com") != -1
+      },
+      expertMode: true,
+      expertType: "draw",
+      customFaqs: {
+        "绘图": [
+          "绘制一只可爱的小猫，细节要丰富",
+          "绘制正弦和余弦三角函数的示例图，用于教学用，要求有刻度、坐标轴和格网，x坐标范围-10到10",
+          "画一个长80宽60的板，要求周围带四个8mm孔，中心带一个16mm孔，周围圆角R5，并进行长度标注。",
+          `以下是北京市一周的气温情况，要求绘制一个气温变化曲线图，绘制最高温度曲线(红色)和最低温度曲线(绿色)，每个值上面绘制一个小圆，同时把天气情况写在最高温度曲线对应上的点上面。X轴为日期y轴为气温,需要绘制刻度值和坐标格网
+[
+    {"date": "2025-02-01", "weather": "晴", "max_temp": 5, "min_temp": -4},
+    {"date": "2025-02-02", "weather": "阴", "max_temp": 9, "min_temp": 0},
+    {"date": "2025-02-03", "weather": "晴", "max_temp": 11, "min_temp": 8},
+    {"date": "2025-02-04", "weather": "多云", "max_temp": -2, "min_temp": -6},
+    {"date": "2025-02-05", "weather": "大雪", "max_temp": 2, "min_temp": 1},
+    {"date": "2025-02-06", "weather": "晴", "max_temp": 6, "min_temp": -2},
+    {"date": "2025-02-07", "weather": "多云", "max_temp": 6, "min_temp": -1}
+]`,
+        `下面有几条线的坐标，用不同颜色绘制出来。
+[[0, 0],[4, 0]]
+[[4, 0],[2, 5],[3, 7]]
+[[2, 3],[0, 0]]`
+        ],
+        "数据(在用户数据中先设置)": [
+          "用户数据格式是中国地图的geojson数据, 通过这数据，绘制出中国地图，每个省需要填充颜色(颜色随机且符合地图制图规范)，同时标注名称,字体颜色为青色, 最后绘制整个图的图框",
+          "用户数据是一组csv格式的字符串数据，每项的内容为“序号,名称,x,y,类型”。获取数据中每行的x,y数据绘制一个小圆，颜色为类型来决定。小圆下面写上名称。(圆半径和字体高度根据所有数据的范围来确定)"
+        ],
+        "引用其他图形实体": [
+          "绘制一个停车场示例示例图（图纸宽300,高100)，2排9列，每个车位置都需要绘制出车的矩形范围、标注出编号和绘制车符号[块参照来源于克隆图形car ,克隆实体id为331, 块原来范围为[587613582,3103823616,587618261,3103825364]，基点在范围中点]。矩形范围画大点包含编号和车符号(占矩形1/2大小)，编号在上面，车符号在下面，两个不要重叠。"
+        ],
+        "引用其他图形图层": [
+          `基于图sys_world，选择图中的"网格线"和"经纬度标注"图层，图纸绘制范围为{"min":{"x":1756,"y":2537},"max":{"x":27713,"y":17957}}。请随机绘制50个颜色不同的小圆，小圆下面标注当前序号。`
+        ]
+      },
+      tools: [{
+        id: "userdata",
+        title: "用户数据"
+      },{
+        id: "downloaddwg",
+        title: "下载CAD图"
+      }],
+      data: {
+        downUrl: userConfig.shareDownload,
+        mapExpireTime: 1440
+      },
+      theme: {
+        mode: "dark"
+      },
+      silent: false,
+      hiddenUI: false,
+      resizable: true,
+      minimizePosition: "right",
+      position: { right: 10, top: 100 },
+      size: { width: 420, height: 500 },
+      buttonControl: {
+          position: "top-left",
+          left: 0,
+          top: 0
+      },
+      opacity: 0.8,
+      outputCustomVectorDocs: false,
+      disableUndoRecord: false,
+      userVectorDocs: ""
+    })
+ })();
+</script>
